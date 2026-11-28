@@ -44,6 +44,16 @@ signal ad_closed(rewarded: bool)
 ## Ошибка или недоступность рекламы (обоих типов).
 signal ad_error(message: String)
 
+## Данные сохранения загружены: success = true — из облака или локального
+## кэша, false — ничего не найдено, применены значения по умолчанию.
+signal save_loaded(success: bool)
+
+## Сохранение записано: success = true — локально и в облако.
+signal save_saved(success: bool)
+
+## Настройки игрока изменены или применены к AudioServer.
+signal settings_changed
+
 # ==============================================================
 #  ПРИЧИНЫ БЛОКИРОВКИ ПАУЗЫ И ЗВУКА
 # ==============================================================
@@ -85,6 +95,26 @@ const FALLBACK_LOCALE: String = "en"
 
 var _game_ready_sent: bool = false
 
+# ==============================================================
+#  СОХРАНЕНИЯ И НАСТРОЙКИ ИГРОКА
+# ==============================================================
+
+const SAVE_STORAGE_KEY: String = "save_data"
+const SAVE_LOCAL_PATH: String = "user://save_data.json"
+const SAVE_VERSION: int = 1
+
+const DEFAULT_MUSIC_VOLUME: float = 0.8
+const DEFAULT_SFX_VOLUME: float = 0.8
+const DEFAULT_VIBRATION_ENABLED: bool = true
+const MAX_VIBRATION_DURATION_MS: int = 10000
+
+var _save_data: Dictionary = {}
+var _load_in_progress: bool = false
+var _save_in_progress: bool = false
+
+var _music_bus_index: int = -1
+var _sfx_bus_index: int = -1
+
 # JS-коллбэки браузерных событий (создаются только на web).
 var _js_on_visibility_change: JavaScriptObject = null
 var _js_on_window_blur: JavaScriptObject = null
@@ -98,6 +128,7 @@ func _ready() -> void:
 	_install_browser_listeners()
 	_connect_bridge_signals()
 	_apply_platform_language()
+	_save_data = _default_save_data()
 
 
 func _notification(what: int) -> void:
@@ -128,6 +159,10 @@ func _cache_bus_indexes() -> void:
 	_master_bus_index = AudioServer.get_bus_index("Master")
 	if _master_bus_index < 0:
 		push_warning("SDKManager: audio bus 'Master' not found")
+	_music_bus_index = AudioServer.get_bus_index("Music")
+	_sfx_bus_index = AudioServer.get_bus_index("SFX")
+	if _music_bus_index < 0 or _sfx_bus_index < 0:
+		push_warning("SDKManager: audio bus 'Music' or 'SFX' not found, check default_bus_layout.tres")
 
 
 # --------------------------------------------------------------
@@ -378,6 +413,278 @@ func _normalize_locale(raw: String) -> String:
 
 
 # --------------------------------------------------------------
+#  Структура сохранения
+# --------------------------------------------------------------
+# Сохранение хранит и игровые данные (включая лучший результат), и
+# стандартные настройки игрока:
+# {
+#   "save_version": 1,
+#   "best_score": 0,            <- лучший результат/очки
+#   "best_score_extra": "",     <- доп. данные последнего лучшего результата
+#   "game_data": {},            <- произвольные данные игры
+#   "settings": {
+#     "music_volume": 0.8,      <- 0.0..1.0
+#     "sfx_volume": 0.8,        <- 0.0..1.0
+#     "vibration_enabled": true
+#   }
+# }
+
+func _default_save_data() -> Dictionary:
+	return {
+		"save_version": SAVE_VERSION,
+		"best_score": 0,
+		"best_score_extra": "",
+		"game_data": {},
+		"settings": {
+			"music_volume": DEFAULT_MUSIC_VOLUME,
+			"sfx_volume": DEFAULT_SFX_VOLUME,
+			"vibration_enabled": DEFAULT_VIBRATION_ENABLED,
+		},
+	}
+
+
+func _sanitize_save_data(raw: Variant) -> Dictionary:
+	# Защита от битого JSON, отсутствующих ключей и неверных типов:
+	# собираем результат заново поверх значений по умолчанию.
+	var result: Dictionary = _default_save_data()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return result
+	var data: Dictionary = raw
+
+	if typeof(data.get("best_score")) == TYPE_INT or typeof(data.get("best_score")) == TYPE_FLOAT:
+		result["best_score"] = maxi(_variant_to_int(data["best_score"], 0), 0)
+
+	result["best_score_extra"] = _variant_to_string(data.get("best_score_extra", ""), "")
+
+	if typeof(data.get("game_data")) == TYPE_DICTIONARY:
+		result["game_data"] = (data["game_data"] as Dictionary).duplicate(true)
+
+	if typeof(data.get("settings")) == TYPE_DICTIONARY:
+		var settings: Dictionary = data["settings"]
+		var result_settings: Dictionary = result["settings"]
+		result_settings["music_volume"] = _variant_to_clamped_float(settings.get("music_volume"), DEFAULT_MUSIC_VOLUME)
+		result_settings["sfx_volume"] = _variant_to_clamped_float(settings.get("sfx_volume"), DEFAULT_SFX_VOLUME)
+		result_settings["vibration_enabled"] = _variant_to_bool(settings.get("vibration_enabled"), DEFAULT_VIBRATION_ENABLED)
+
+	return result
+
+
+# --------------------------------------------------------------
+#  Доступ к данным сохранения
+# --------------------------------------------------------------
+
+func get_save_data() -> Dictionary:
+	return _save_data.duplicate(true)
+
+
+func get_game_data() -> Dictionary:
+	var game_data: Variant = _save_data.get("game_data")
+	if typeof(game_data) == TYPE_DICTIONARY:
+		return (game_data as Dictionary).duplicate(true)
+	return {}
+
+
+func get_best_score() -> int:
+	return _variant_to_int(_save_data.get("best_score"), 0)
+
+
+func get_music_volume() -> float:
+	return _get_settings_dict().get("music_volume", DEFAULT_MUSIC_VOLUME)
+
+
+func get_sfx_volume() -> float:
+	return _get_settings_dict().get("sfx_volume", DEFAULT_SFX_VOLUME)
+
+
+func get_vibration_enabled() -> bool:
+	return _variant_to_bool(_get_settings_dict().get("vibration_enabled"), DEFAULT_VIBRATION_ENABLED)
+
+
+func _get_settings_dict() -> Dictionary:
+	var settings: Variant = _save_data.get("settings")
+	if typeof(settings) == TYPE_DICTIONARY:
+		return settings
+	var defaults: Dictionary = _default_save_data()["settings"]
+	_save_data["settings"] = defaults
+	return defaults
+
+
+# --------------------------------------------------------------
+#  Загрузка: облако (Bridge.storage) -> локальный кэш -> дефолты
+# --------------------------------------------------------------
+
+func load_game_data() -> void:
+	if _load_in_progress:
+		print("SDKManager: data load already in progress, call ignored")
+		return
+	if Bridge.storage == null:
+		push_warning("SDKManager: Bridge.storage is unavailable")
+		_finish_load_from_local_cache()
+		return
+	_load_in_progress = true
+	# try_parse_json = true: значения в облачном хранилище хранятся строками
+	# JSON, плагин сам восстановит словарь.
+	Bridge.storage.get(SAVE_STORAGE_KEY, _on_cloud_data_loaded, true)
+
+
+func _on_cloud_data_loaded(success: bool, value: Variant) -> void:
+	if success and typeof(value) == TYPE_DICTIONARY and not (value as Dictionary).is_empty():
+		# Облако — источник истины: применяем и синхронизируем локальный кэш.
+		_save_data = _sanitize_save_data(value)
+		_apply_audio_settings()
+		_write_local_cache(_save_data)
+		settings_changed.emit()
+		_load_in_progress = false
+		save_loaded.emit(true)
+	else:
+		_finish_load_from_local_cache()
+
+
+func _finish_load_from_local_cache() -> void:
+	var local_data: Dictionary = _read_local_cache()
+	if local_data.is_empty():
+		# Ничего не найдено ни в облаке, ни локально — старт с дефолтов.
+		_save_data = _default_save_data()
+		_apply_audio_settings()
+		settings_changed.emit()
+		_load_in_progress = false
+		save_loaded.emit(false)
+		return
+	_save_data = _sanitize_save_data(local_data)
+	_apply_audio_settings()
+	settings_changed.emit()
+	_load_in_progress = false
+	save_loaded.emit(true)
+
+
+# --------------------------------------------------------------
+#  Сохранение: локальный JSON + Bridge.storage
+# --------------------------------------------------------------
+
+func save_game_data(data: Dictionary) -> void:
+	# Сливает переданные ключи в секцию game_data текущего сохранения
+	# и записывает сохранение целиком (локально + в облако).
+	var merged_game_data: Dictionary = get_game_data()
+	for key in data:
+		merged_game_data[key] = data[key]
+	_save_data["game_data"] = merged_game_data
+	_persist_save_data()
+
+
+func save_settings() -> void:
+	# Публичный способ зафиксировать настройки (громкость/вибрация) в сохранении.
+	_persist_save_data()
+
+
+func _persist_save_data() -> void:
+	var local_ok: bool = _write_local_cache(_save_data)
+	if not local_ok:
+		push_error("SDKManager: failed to write local save cache " + SAVE_LOCAL_PATH)
+	if _save_in_progress:
+		# Не допускаем параллельных запросов к Bridge.storage: локальный кэш
+		# уже записан, облако догонит при следующем сохранении.
+		print("SDKManager: cloud save skipped, previous request still in progress")
+		save_saved.emit(local_ok)
+		return
+	_save_in_progress = true
+	Bridge.storage.set(SAVE_STORAGE_KEY, _save_data, _on_cloud_save_finished)
+
+
+func _on_cloud_save_finished(success: bool) -> void:
+	_save_in_progress = false
+	if not success:
+		push_error("SDKManager: cloud save rejected by Bridge.storage")
+	save_saved.emit(success)
+
+
+# --------------------------------------------------------------
+#  Локальный кэш сохранения (user://save_data.json)
+# --------------------------------------------------------------
+
+func _write_local_cache(data: Dictionary) -> bool:
+	var file: FileAccess = FileAccess.open(SAVE_LOCAL_PATH, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(data, "\t"))
+	return true
+
+
+func _read_local_cache() -> Dictionary:
+	if not FileAccess.file_exists(SAVE_LOCAL_PATH):
+		return {}
+	var file: FileAccess = FileAccess.open(SAVE_LOCAL_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var text: String = file.get_as_text()
+	if text.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		# Битый JSON трактуем как отсутствие кэша.
+		return {}
+	return parsed
+
+
+# --------------------------------------------------------------
+#  Настройки игрока: громкость шин AudioServer и вибрация
+# --------------------------------------------------------------
+
+func set_music_volume(value: float) -> void:
+	var clamped_value: float = _variant_to_clamped_float(value, DEFAULT_MUSIC_VOLUME)
+	_get_settings_dict()["music_volume"] = clamped_value
+	_set_bus_linear_volume(_music_bus_index, clamped_value)
+	settings_changed.emit()
+
+
+func set_sfx_volume(value: float) -> void:
+	var clamped_value: float = _variant_to_clamped_float(value, DEFAULT_SFX_VOLUME)
+	_get_settings_dict()["sfx_volume"] = clamped_value
+	_set_bus_linear_volume(_sfx_bus_index, clamped_value)
+	settings_changed.emit()
+
+
+func set_vibration_enabled(enabled: bool) -> void:
+	_get_settings_dict()["vibration_enabled"] = enabled
+	settings_changed.emit()
+
+
+func trigger_vibration(duration_ms: int) -> void:
+	# Вибрация через navigator.vibrate; вне web и при выключенной
+	# настройке вызов безопасно игнорируется.
+	if not get_vibration_enabled():
+		print("SDKManager: vibration disabled in player settings, skipped")
+		return
+	if not OS.has_feature("web"):
+		print("SDKManager: vibration is only available in the web build, skipped")
+		return
+	var clamped_duration: int = clampi(duration_ms, 1, MAX_VIBRATION_DURATION_MS)
+	var navigator: JavaScriptObject = JavaScriptBridge.get_interface("navigator")
+	if navigator == null or typeof(navigator.vibrate) == TYPE_NIL:
+		print("SDKManager: navigator.vibrate is not available in this browser")
+		return
+	navigator.vibrate(clamped_duration)
+
+
+func _apply_audio_settings() -> void:
+	# Применяем громкость к шинам Music и SFX (без записи в сохранение).
+	_set_bus_linear_volume(_music_bus_index, get_music_volume())
+	_set_bus_linear_volume(_sfx_bus_index, get_sfx_volume())
+
+
+func _set_bus_linear_volume(bus_index: int, linear_volume: float) -> void:
+	# 0.0 глушит шину через mute (не меняя громкость), остальное — через
+	# linear_to_db. Настройки пользователя не затрагивают шину Master,
+	# которую использует трекер блокировки.
+	if bus_index < 0:
+		return
+	if linear_volume <= 0.0:
+		AudioServer.set_bus_mute(bus_index, true)
+		return
+	AudioServer.set_bus_mute(bus_index, false)
+	AudioServer.set_bus_volume_db(bus_index, linear_to_db(clampf(linear_volume, 0.0001, 1.0)))
+
+
+# --------------------------------------------------------------
 #  Безопасные конвертеры значений (защита от битых данных Bridge/JS)
 # --------------------------------------------------------------
 
@@ -401,3 +708,12 @@ func _variant_to_bool(value: Variant, default_value: bool = false) -> bool:
 	if typeof(value) == TYPE_BOOL:
 		return value
 	return default_value
+
+
+func _variant_to_clamped_float(value: Variant, default_value: float) -> float:
+	var result: float = default_value
+	if typeof(value) == TYPE_FLOAT and is_finite(value):
+		result = value
+	elif typeof(value) == TYPE_INT:
+		result = float(value)
+	return clampf(result, 0.0, 1.0)
