@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://b8lx8p03ig53k"]
+
+[node name="Node2D" type="Node2D"]
+
+[node name="Label" type="Label" parent="."]
+offset_left = 107.0
+offset_top = 75.0
+offset_right = 147.0
+offset_bottom = 98.0
+text = "Example project for Yandex Games"
