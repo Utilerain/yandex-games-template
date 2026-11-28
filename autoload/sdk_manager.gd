@@ -54,6 +54,15 @@ signal save_saved(success: bool)
 ## Настройки игрока изменены или применены к AudioServer.
 signal settings_changed
 
+## Очки отправлены в лидерборд: success = true — платформа приняла.
+signal leaderboard_score_submitted(success: bool, error_message: String, submitted_score: int)
+
+## Таблица лидеров загружена (success, нормализованные записи, текст ошибки).
+signal leaderboard_entries_loaded(success: bool, entries: Array[Dictionary], error_message: String)
+
+## Позиция и результат игрока в таблице (success, rank, score, текст ошибки).
+signal leaderboard_player_rank_loaded(success: bool, rank: int, score: int, error_message: String)
+
 # ==============================================================
 #  ПРИЧИНЫ БЛОКИРОВКИ ПАУЗЫ И ЗВУКА
 # ==============================================================
@@ -114,6 +123,18 @@ var _save_in_progress: bool = false
 
 var _music_bus_index: int = -1
 var _sfx_bus_index: int = -1
+
+# ==============================================================
+#  ЛИДЕРБОРДЫ
+# ==============================================================
+
+const MAX_TOP_COUNT: int = 100
+const RANK_LOOKUP_ENTRIES_LIMIT: int = 100
+
+var _entries_fetch_in_progress: bool = false
+var _pending_top_count: int = 10
+var _pending_include_user: bool = true
+var _pending_rank_lookup: bool = false
 
 # JS-коллбэки браузерных событий (создаются только на web).
 var _js_on_visibility_change: JavaScriptObject = null
@@ -682,6 +703,207 @@ func _set_bus_linear_volume(bus_index: int, linear_volume: float) -> void:
 		return
 	AudioServer.set_bus_mute(bus_index, false)
 	AudioServer.set_bus_volume_db(bus_index, linear_to_db(clampf(linear_volume, 0.0001, 1.0)))
+
+
+# --------------------------------------------------------------
+#  Лидерборды: доступность и авторизация
+# --------------------------------------------------------------
+
+func get_leaderboards_type() -> String:
+	if Bridge.leaderboards == null:
+		return Bridge.LeaderboardType.NOT_AVAILABLE
+	var type_value: Variant = Bridge.leaderboards.type
+	if typeof(type_value) != TYPE_STRING:
+		return Bridge.LeaderboardType.NOT_AVAILABLE
+	return type_value
+
+
+func is_leaderboards_supported() -> bool:
+	return get_leaderboards_type() != Bridge.LeaderboardType.NOT_AVAILABLE
+
+
+func is_player_authorized() -> bool:
+	if Bridge.player == null:
+		return false
+	return _variant_to_bool(Bridge.player.is_authorized, false)
+
+
+# --------------------------------------------------------------
+#  Лидерборды: отправка очков
+# --------------------------------------------------------------
+
+func submit_score(leaderboard_name: String, score: int, extra_data: String = "") -> void:
+	# Яндекс хранит лучший результат сам, но шаблон дополнительно держит
+	# лучший счёт в сохранении и не отправляет худший результат поверх
+	# лучшего (защита и от гонок, и от случайных худших значений).
+	if leaderboard_name.is_empty():
+		_emit_score_submitted(false, "Leaderboard name is empty", score)
+		return
+	if not is_leaderboards_supported():
+		_emit_score_submitted(false, "Leaderboards are not available on this platform", score)
+		return
+	if not is_player_authorized():
+		_emit_score_submitted(false, "Player is not authorized", score)
+		return
+	if score < 0:
+		score = 0
+	var best_score: int = get_best_score()
+	if score <= best_score:
+		_emit_score_submitted(false, "Score %d is not better than the best result %d, submit skipped" % [score, best_score], score)
+		return
+	# Локальный лучший счёт обновляется только после подтверждения платформой,
+	# чтобы сбой отправки не блокировал будущие попытки.
+	Bridge.leaderboards.set_score(leaderboard_name, score, _on_score_submit_finished.bind(score, extra_data))
+
+
+func _on_score_submit_finished(success: bool, submitted_score: int, extra_data: String) -> void:
+	if success:
+		_save_data["best_score"] = submitted_score
+		_save_data["best_score_extra"] = extra_data
+		_persist_save_data()
+		print("SDKManager: score %d submitted" % submitted_score)
+	else:
+		push_error("SDKManager: leaderboard rejected score %d" % submitted_score)
+	_emit_score_submitted(success, "" if success else "Platform rejected the score submission", submitted_score)
+
+
+func _emit_score_submitted(success: bool, error_message: String, submitted_score: int) -> void:
+	leaderboard_score_submitted.emit(success, error_message, submitted_score)
+
+
+# --------------------------------------------------------------
+#  Лидерборды: топ игроков
+# --------------------------------------------------------------
+
+func fetch_top_entries(leaderboard_name: String, top_count: int = 10, include_user: bool = true) -> void:
+	if _entries_fetch_in_progress:
+		push_warning("SDKManager: leaderboard request already in progress, call ignored")
+		return
+	if leaderboard_name.is_empty():
+		_emit_entries_loaded(false, [], "Leaderboard name is empty")
+		return
+	if not is_leaderboards_supported():
+		_emit_entries_loaded(false, [], "Leaderboards are not available on this platform")
+		return
+	if not is_player_authorized():
+		_emit_entries_loaded(false, [], "Player is not authorized")
+		return
+	_entries_fetch_in_progress = true
+	_pending_top_count = clampi(top_count, 1, MAX_TOP_COUNT)
+	_pending_include_user = include_user
+	_pending_rank_lookup = false
+	Bridge.leaderboards.get_entries(leaderboard_name, _on_entries_received)
+
+
+# --------------------------------------------------------------
+#  Лидерборды: позиция и результат игрока
+# --------------------------------------------------------------
+
+func fetch_player_rank(leaderboard_name: String) -> void:
+	if _entries_fetch_in_progress:
+		push_warning("SDKManager: leaderboard request already in progress, call ignored")
+		return
+	if leaderboard_name.is_empty():
+		_emit_player_rank_loaded(false, 0, 0, "Leaderboard name is empty")
+		return
+	if not is_leaderboards_supported():
+		_emit_player_rank_loaded(false, 0, 0, "Leaderboards are not available on this platform")
+		return
+	if not is_player_authorized():
+		_emit_player_rank_loaded(false, 0, 0, "Player is not authorized")
+		return
+	_entries_fetch_in_progress = true
+	_pending_top_count = RANK_LOOKUP_ENTRIES_LIMIT
+	_pending_include_user = true
+	_pending_rank_lookup = true
+	Bridge.leaderboards.get_entries(leaderboard_name, _on_entries_received)
+
+
+# --------------------------------------------------------------
+#  Лидерборды: нормализация ответа платформы
+# --------------------------------------------------------------
+
+func _on_entries_received(success: bool, raw_entries: Variant) -> void:
+	_entries_fetch_in_progress = false
+	var entries: Array[Dictionary] = []
+	if not success:
+		var message: String = "Failed to load leaderboard entries"
+		if _pending_rank_lookup:
+			_pending_rank_lookup = false
+			_emit_player_rank_loaded(false, 0, 0, message)
+		else:
+			_emit_entries_loaded(false, [], message)
+		return
+	if typeof(raw_entries) == TYPE_ARRAY:
+		var player_id: String = _current_player_id()
+		for raw_entry: Variant in raw_entries:
+			var entry: Dictionary = _normalize_entry(raw_entry, player_id)
+			if not entry.is_empty():
+				entries.append(entry)
+	entries.sort_custom(_compare_entries_by_rank)
+
+	if _pending_rank_lookup:
+		_pending_rank_lookup = false
+		var player_entry: Dictionary = _find_current_player_entry(entries)
+		if player_entry.is_empty():
+			# Безопасный фолбэк: игрок ещё не попал в таблицу или платформа
+			# вернула пустое значение.
+			_emit_player_rank_loaded(false, 0, 0, "Player is not in the leaderboard yet")
+		else:
+			_emit_player_rank_loaded(true, player_entry["rank"], player_entry["score"], "")
+		return
+
+	if not _pending_include_user:
+		for i in range(entries.size() - 1, -1, -1):
+			if entries[i].get("is_current_player", false):
+				entries.remove_at(i)
+	if entries.size() > _pending_top_count:
+		entries.resize(_pending_top_count)
+	_emit_entries_loaded(true, entries, "")
+
+
+func _normalize_entry(raw_entry: Variant, player_id: String) -> Dictionary:
+	# Единый формат записи: rank, player_name, score, is_current_player, avatar_url.
+	if typeof(raw_entry) != TYPE_DICTIONARY:
+		return {}
+	var entry: Dictionary = raw_entry
+	var entry_id: String = _variant_to_string(entry.get("id", ""))
+	var score: int = maxi(_variant_to_int(entry.get("score", 0), 0), 0)
+	var player_name: String = _variant_to_string(entry.get("name", ""), "")
+	if player_name.is_empty():
+		player_name = "Player"
+	return {
+		"rank": maxi(_variant_to_int(entry.get("rank", 0), 0), 0),
+		"player_name": player_name,
+		"score": score,
+		"is_current_player": not player_id.is_empty() and not entry_id.is_empty() and entry_id == player_id,
+		"avatar_url": _variant_to_string(entry.get("photo", ""), ""),
+	}
+
+
+func _find_current_player_entry(entries: Array[Dictionary]) -> Dictionary:
+	for entry in entries:
+		if entry.get("is_current_player", false):
+			return entry
+	return {}
+
+
+func _compare_entries_by_rank(a: Dictionary, b: Dictionary) -> bool:
+	return _variant_to_int(a.get("rank", 0), 0) < _variant_to_int(b.get("rank", 0), 0)
+
+
+func _current_player_id() -> String:
+	if Bridge.player == null:
+		return ""
+	return _variant_to_string(Bridge.player.id, "")
+
+
+func _emit_entries_loaded(success: bool, entries: Array[Dictionary], error_message: String) -> void:
+	leaderboard_entries_loaded.emit(success, entries, error_message)
+
+
+func _emit_player_rank_loaded(success: bool, rank: int, score: int, error_message: String) -> void:
+	leaderboard_player_rank_loaded.emit(success, rank, score, error_message)
 
 
 # --------------------------------------------------------------
