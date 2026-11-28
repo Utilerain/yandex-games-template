@@ -7,10 +7,17 @@
 		"rewarded": {
 			"preloadOnStart": true
 		},
+		"minimumDelayBetweenInterstitial": 60,
 		"useBuiltInErrorPopup": true,
 		"backfillId": ""
 	},
 	"payments": [],
-	"leaderboards": [],
+	"leaderboards": [
+		{
+			"id": "main",
+			"isMain": true,
+			"yandex": "main"
+		}
+	],
 	"sendAnalyticsEvents": true
 }
