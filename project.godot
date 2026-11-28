@@ -1,0 +1,7 @@
+; Engine configuration file.
+
+[application]
+
+config/name="Yandex Games Template"
+config/icon="res://icon.png"
+config/features=PackedStringArray("4.5")
