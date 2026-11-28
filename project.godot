@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Yandex Games Template"
-run/main_scene="uid://b8lx8p03ig53k"
+run/main_scene="res://scenes/debug_sdk.tscn"
 config/features=PackedStringArray("4.5")
 config/icon="res://icon.png"
 

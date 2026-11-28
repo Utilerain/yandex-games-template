@@ -601,6 +601,12 @@ func _persist_save_data() -> void:
 	var local_ok: bool = _write_local_cache(_save_data)
 	if not local_ok:
 		push_error("SDKManager: failed to write local save cache " + SAVE_LOCAL_PATH)
+	if Bridge.storage == null:
+		# Защитный путь: хранилище Bridge недоступно (не должно случаться
+		# в игре), но локальный кэш уже записан.
+		push_warning("SDKManager: Bridge.storage unavailable, only local cache written")
+		save_saved.emit(local_ok)
+		return
 	if _save_in_progress:
 		# Не допускаем параллельных запросов к Bridge.storage: локальный кэш
 		# уже записан, облако догонит при следующем сохранении.

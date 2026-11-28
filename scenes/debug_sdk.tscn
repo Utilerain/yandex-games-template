@@ -1,0 +1,270 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/debug_sdk.gd" id="1_sdk"]
+
+[node name="DebugSDK" type="Control"]
+process_mode = 3
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_sdk")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.07, 0.08, 0.11, 1)
+
+[node name="RootMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 12
+
+[node name="Columns" type="HBoxContainer" parent="RootMargin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="LeftColumn" type="VBoxContainer" parent="RootMargin/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 0.95
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Playgama Bridge SDK — Debug Panel"
+
+[node name="PlatformInfo" type="Label" parent="RootMargin/Columns/LeftColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.82, 1, 1)
+theme_override_font_sizes/font_size = 14
+text = "Platform: ...   |   Language: ..."
+autowrap_mode = 3
+
+[node name="AdsHeader" type="Label" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.7, 0.78, 1)
+text = "— Ads —"
+
+[node name="BtnGameReady" type="Button" parent="RootMargin/Columns/LeftColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Game Ready"
+
+[node name="BtnInterstitial" type="Button" parent="RootMargin/Columns/LeftColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Show Interstitial"
+
+[node name="BtnRewarded" type="Button" parent="RootMargin/Columns/LeftColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Show Rewarded"
+
+[node name="SaveHeader" type="Label" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.7, 0.78, 1)
+text = "— Save Data —"
+
+[node name="SaveRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BtnSaveData" type="Button" parent="RootMargin/Columns/LeftColumn/SaveRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Save Test Data"
+
+[node name="BtnLoadData" type="Button" parent="RootMargin/Columns/LeftColumn/SaveRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Load Test Data"
+
+[node name="SettingsHeader" type="Label" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.7, 0.78, 1)
+text = "— Player Settings —"
+
+[node name="MusicRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MusicLabel" type="Label" parent="RootMargin/Columns/LeftColumn/MusicRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(80, 0)
+text = "Music"
+
+[node name="MusicSlider" type="HSlider" parent="RootMargin/Columns/LeftColumn/MusicRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(160, 0)
+max_value = 1.0
+step = 0.05
+value = 0.8
+
+[node name="MusicValue" type="Label" parent="RootMargin/Columns/LeftColumn/MusicRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+custom_minimum_size = Vector2(56, 0)
+text = "80%"
+horizontal_alignment = 2
+
+[node name="SfxRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SfxLabel" type="Label" parent="RootMargin/Columns/LeftColumn/SfxRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(80, 0)
+text = "SFX"
+
+[node name="SfxSlider" type="HSlider" parent="RootMargin/Columns/LeftColumn/SfxRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+custom_minimum_size = Vector2(160, 0)
+max_value = 1.0
+step = 0.05
+value = 0.8
+
+[node name="SfxValue" type="Label" parent="RootMargin/Columns/LeftColumn/SfxRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+custom_minimum_size = Vector2(56, 0)
+text = "80%"
+horizontal_alignment = 2
+
+[node name="VibrationRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VibrationToggle" type="CheckButton" parent="RootMargin/Columns/LeftColumn/VibrationRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Vibration enabled"
+
+[node name="BtnVibrationTest" type="Button" parent="RootMargin/Columns/LeftColumn/VibrationRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Test Vibration"
+
+[node name="AudioRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AudioHint" type="Label" parent="RootMargin/Columns/LeftColumn/AudioRow"]
+layout_mode = 2
+text = "Test buses:"
+
+[node name="BtnMusicTone" type="Button" parent="RootMargin/Columns/LeftColumn/AudioRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Play Music Tone"
+
+[node name="BtnSfxTone" type="Button" parent="RootMargin/Columns/LeftColumn/AudioRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Play SFX Tone"
+
+[node name="LeaderboardHeader" type="Label" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.7, 0.78, 1)
+text = "— Leaderboards —"
+
+[node name="LbNameRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LbNameLabel" type="Label" parent="RootMargin/Columns/LeftColumn/LbNameRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(80, 0)
+text = "Table"
+
+[node name="LeaderboardName" type="LineEdit" parent="RootMargin/Columns/LeftColumn/LbNameRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "leaderboard id"
+text = "main"
+
+[node name="LbScoreRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ScoreLabel" type="Label" parent="RootMargin/Columns/LeftColumn/LbScoreRow"]
+layout_mode = 2
+custom_minimum_size = Vector2(80, 0)
+text = "Score"
+
+[node name="ScoreSpinbox" type="SpinBox" parent="RootMargin/Columns/LeftColumn/LbScoreRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 999999999.0
+step = 1.0
+value = 1234.0
+
+[node name="LbButtonsRow" type="HBoxContainer" parent="RootMargin/Columns/LeftColumn"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BtnSubmitScore" type="Button" parent="RootMargin/Columns/LeftColumn/LbButtonsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Submit Score"
+
+[node name="BtnLoadTop" type="Button" parent="RootMargin/Columns/LeftColumn/LbButtonsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Load Top"
+
+[node name="BtnPlayerRank" type="Button" parent="RootMargin/Columns/LeftColumn/LbButtonsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Get Player Rank"
+
+[node name="RightColumn" type="VBoxContainer" parent="RootMargin/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.05
+theme_override_constants/separation = 6
+
+[node name="LogTitle" type="Label" parent="RootMargin/Columns/RightColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Event Log"
+
+[node name="LogLabel" type="RichTextLabel" parent="RootMargin/Columns/RightColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+bbcode_enabled = true
+scroll_active = true
+scroll_following = true
+selection_enabled = true
