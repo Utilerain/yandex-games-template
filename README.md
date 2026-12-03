@@ -30,14 +30,19 @@ sample.tscn                            # пример-заготовка (мож
 ## Быстрый старт
 
 1. Откройте проект в Godot 4.5.2, запустите `scenes/debug_sdk.tscn` — в редакторе
-   Bridge работает через editor-mock'и (реклама/лидерборды возвращают ошибки,
-   сохранение работает через локальные файлы `user://*.save`).
+   Bridge работает через editor-mock'и. Interstitial имитирует успешный показ,
+   Rewarded имитирует показ с выдачей награды, лидерборды возвращают ошибку
+   о недоступности, а сохранения пишутся в локальные файлы `user://*.save`.
 2. Реальный SDK включается автоматически в HTML5-сборке.
 3. Игровые сценарии:
    - загрузка сохранения: `SDKManager.load_game_data()`, данные приходят сигналом
      `save_loaded`, чтение — `SDKManager.get_game_data()` / `get_best_score()`;
    - сохранение: `SDKManager.save_game_data({...})` (словарь сливается в
-     `game_data` и пишется локально + в облако);
+     `game_data` и сразу пишется в локальный кэш). Пока Bridge сохраняет данные,
+     следующий запрос ждёт завершения текущего. Если за это время игра сохраняется
+     несколько раз, Bridge получает последнее полное состояние. Если запись в Bridge
+     не завершилась успешно, при загрузке используется локальная копия, а следующая
+     команда сохранения снова отправляет данные в Bridge;
    - настройки: `set_music_volume()`, `set_sfx_volume()`, `set_vibration_enabled()`,
      фиксация в сохранении — `save_settings()`;
    - реклама: `show_interstitial()` / `show_rewarded()`; исходы Rewarded — сигналы
@@ -60,6 +65,13 @@ sample.tscn                            # пример-заготовка (мож
 | Canvas Resize Policy | 2 (Adjust to page) |
 | Progressive Web App | Off |
 | Export Path | например `builds/web/index.html` |
+
+Для экспорта из командной строки в PowerShell сначала создайте папку сборки:
+
+```powershell
+New-Item -ItemType Directory -Force builds/web | Out-Null
+godot --headless --export-release Web
+```
 
 Дополнительно:
 

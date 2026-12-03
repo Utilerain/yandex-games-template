@@ -48,7 +48,8 @@ signal ad_error(message: String)
 ## кэша, false — ничего не найдено, применены значения по умолчанию.
 signal save_loaded(success: bool)
 
-## Сохранение записано: success = true — локально и в облако.
+## Результат записи в Bridge, либо локальной записи при отсутствии Bridge.storage.
+## Несколько ожидающих сохранений объединяются в один запрос.
 signal save_saved(success: bool)
 
 ## Настройки игрока изменены или применены к AudioServer.
@@ -111,6 +112,7 @@ var _game_ready_sent: bool = false
 const SAVE_STORAGE_KEY: String = "save_data"
 const SAVE_LOCAL_PATH: String = "user://save_data.json"
 const SAVE_VERSION: int = 1
+const CACHE_PENDING_KEY: String = "_pending_bridge_sync"
 
 const DEFAULT_MUSIC_VOLUME: float = 0.8
 const DEFAULT_SFX_VOLUME: float = 0.8
@@ -120,6 +122,8 @@ const MAX_VIBRATION_DURATION_MS: int = 10000
 var _save_data: Dictionary = {}
 var _load_in_progress: bool = false
 var _save_in_progress: bool = false
+var _save_revision: int = 0
+var _queued_save: Dictionary = {}
 
 var _music_bus_index: int = -1
 var _sfx_bus_index: int = -1
@@ -538,17 +542,26 @@ func load_game_data() -> void:
 	if _load_in_progress:
 		print("SDKManager: data load already in progress, call ignored")
 		return
+	var local_data: Dictionary = _read_local_cache()
+	if local_data.get(CACHE_PENDING_KEY, false):
+		_finish_load_from_local_cache(local_data)
+		return
 	if Bridge.storage == null:
 		push_warning("SDKManager: Bridge.storage is unavailable")
-		_finish_load_from_local_cache()
+		_finish_load_from_local_cache(local_data)
 		return
 	_load_in_progress = true
 	# try_parse_json = true: значения в облачном хранилище хранятся строками
 	# JSON, плагин сам восстановит словарь.
-	Bridge.storage.get(SAVE_STORAGE_KEY, _on_cloud_data_loaded, true)
+	Bridge.storage.get(SAVE_STORAGE_KEY, _on_cloud_data_loaded.bind(_save_revision), true)
 
 
-func _on_cloud_data_loaded(success: bool, value: Variant) -> void:
+func _on_cloud_data_loaded(success: bool, value: Variant, revision: int) -> void:
+	if revision != _save_revision:
+		# Пока Bridge загружал старую копию, игра уже сохранила новые данные.
+		_load_in_progress = false
+		save_loaded.emit(true)
+		return
 	if success and typeof(value) == TYPE_DICTIONARY and not (value as Dictionary).is_empty():
 		# Облако — источник истины: применяем и синхронизируем локальный кэш.
 		_save_data = _sanitize_save_data(value)
@@ -558,11 +571,10 @@ func _on_cloud_data_loaded(success: bool, value: Variant) -> void:
 		_load_in_progress = false
 		save_loaded.emit(true)
 	else:
-		_finish_load_from_local_cache()
+		_finish_load_from_local_cache(_read_local_cache())
 
 
-func _finish_load_from_local_cache() -> void:
-	var local_data: Dictionary = _read_local_cache()
+func _finish_load_from_local_cache(local_data: Dictionary) -> void:
 	if local_data.is_empty():
 		# Ничего не найдено ни в облаке, ни локально — старт с дефолтов.
 		_save_data = _default_save_data()
@@ -598,7 +610,9 @@ func save_settings() -> void:
 
 
 func _persist_save_data() -> void:
-	var local_ok: bool = _write_local_cache(_save_data)
+	_save_revision += 1
+	var snapshot: Dictionary = _save_data.duplicate(true)
+	var local_ok: bool = _write_local_cache(snapshot, true)
 	if not local_ok:
 		push_error("SDKManager: failed to write local save cache " + SAVE_LOCAL_PATH)
 	if Bridge.storage == null:
@@ -607,33 +621,42 @@ func _persist_save_data() -> void:
 		push_warning("SDKManager: Bridge.storage unavailable, only local cache written")
 		save_saved.emit(local_ok)
 		return
-	if _save_in_progress:
-		# Не допускаем параллельных запросов к Bridge.storage: локальный кэш
-		# уже записан, облако догонит при следующем сохранении.
-		print("SDKManager: cloud save skipped, previous request still in progress")
-		save_saved.emit(local_ok)
+	_queued_save = snapshot
+	_send_queued_save()
+
+
+func _send_queued_save() -> void:
+	if _save_in_progress or _queued_save.is_empty():
 		return
+	var snapshot: Dictionary = _queued_save
+	_queued_save = {}
 	_save_in_progress = true
-	Bridge.storage.set(SAVE_STORAGE_KEY, _save_data, _on_cloud_save_finished)
+	Bridge.storage.set(SAVE_STORAGE_KEY, snapshot, _on_cloud_save_finished.bind(snapshot))
 
 
-func _on_cloud_save_finished(success: bool) -> void:
-	_save_in_progress = false
-	if not success:
+func _on_cloud_save_finished(success: bool, snapshot: Dictionary) -> void:
+	if success and _queued_save.is_empty():
+		if not _write_local_cache(snapshot):
+			push_error("SDKManager: failed to update local save cache " + SAVE_LOCAL_PATH)
+	elif not success:
 		push_error("SDKManager: cloud save rejected by Bridge.storage")
 	save_saved.emit(success)
+	_save_in_progress = false
+	_send_queued_save()
 
 
 # --------------------------------------------------------------
 #  Локальный кэш сохранения (user://save_data.json)
 # --------------------------------------------------------------
 
-func _write_local_cache(data: Dictionary) -> bool:
+func _write_local_cache(data: Dictionary, pending_sync: bool = false) -> bool:
+	var cache: Dictionary = data.duplicate()
+	if pending_sync:
+		cache[CACHE_PENDING_KEY] = true
 	var file: FileAccess = FileAccess.open(SAVE_LOCAL_PATH, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data, "\t"))
-	return true
+	return file.store_string(JSON.stringify(cache, "\t"))
 
 
 func _read_local_cache() -> Dictionary:
